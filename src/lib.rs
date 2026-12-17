@@ -544,9 +544,23 @@ impl Dtls {
         let inner = if is_dtls12_psk_only(config.as_ref()) {
             Inner::Server12(Server12::new_psk(config, now))
         } else {
+            if config.dtls13_cipher_suites().next().is_none() {
+                return Self::new_12(config, certificate, now);
+            }
             Inner::Server13(Server13::new_auto(config, certificate, now))
         };
         Dtls { inner: Some(inner) }
+    }
+
+    /// The actual DTLS 1.3 key share selected for this connection.
+    /// Only rely on this value after the Connected event. Returns None
+    /// for DTLS 1.2 or before the final key share is processed.
+    pub fn selected_dtls13_group(&self) -> Option<NamedGroup> {
+        match self.inner.as_ref()? {
+            Inner::Client13(c) => c.selected_group,
+            Inner::Server13(s) => s.selected_group,
+            _ => None,
+        }
     }
 
     /// Returns the negotiated DTLS protocol version.
@@ -800,6 +814,7 @@ impl Dtls {
         } else {
             Server12::new(config, cert, now)
         };
+        server12.negotiated_from_auto = true;
         server12.set_handshake_deadline(deadline);
         server12.handle_timeout(now)?;
 

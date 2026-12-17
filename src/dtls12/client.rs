@@ -480,6 +480,19 @@ impl State {
             );
         }
 
+        // The original offer matters even after a legacy cookie challenge.
+        // A genuine 1.2-only client may receive the marker from an auto server.
+        if client.hybrid.is_some() && server_hello.random.has_downgrade_marker() {
+            client.engine.abort();
+            client.state = State::Closed;
+            client
+                .engine
+                .create_record(ContentType::Alert, 0, false, |body| {
+                    body.extend_from_slice(&[2, 47]); // fatal, illegal_parameter
+                })?;
+            return Err(Error::SecurityError(crate::SecurityError::DowngradeDetected).into());
+        }
+
         // Enforce Null compression only
         if server_hello.compression_method != CompressionMethod::Null {
             return Err(

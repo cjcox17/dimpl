@@ -110,6 +110,7 @@ pub struct Client {
 
     /// Active key exchange state (ECDHE)
     active_key_exchange: Option<Box<dyn ActiveKeyExchange>>,
+    pub selected_group: Option<NamedGroup>,
 
     /// Whether we received a HelloRetryRequest
     hello_retry: bool,
@@ -158,6 +159,7 @@ impl Client {
             queued_data: Vec::new(),
             pending_key_update_response: false,
             active_key_exchange: None,
+            selected_group: None,
             hello_retry: false,
             hrr_selected_group: None,
             handshake_secret: None,
@@ -213,6 +215,7 @@ impl Client {
             queued_data: Vec::new(),
             pending_key_update_response: false,
             active_key_exchange,
+            selected_group: None,
             hello_retry: false,
             hrr_selected_group: None,
             handshake_secret: None,
@@ -673,6 +676,8 @@ impl State {
         key_exchange
             .complete(peer_pub_key, &mut shared_secret)
             .map_err(Error::CryptoError)?;
+
+        client.selected_group = Some(server_group);
 
         // Derive handshake secrets
         let (c_hs_traffic, s_hs_traffic, handshake_secret) =

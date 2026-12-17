@@ -728,3 +728,75 @@ fn auto_server_fragmented_ch_keying_material() {
         "Keying material should not be empty"
     );
 }
+
+// Return the first ServerHello after any DTLS 1.2 cookie exchange.
+fn initial_server_hello(auto_server: bool, cookie: bool) -> (Dtls, Vec<u8>) {
+    use dimpl::certificate::generate_self_signed_certificate as cert;
+    let config = Arc::new(Config::builder().use_server_cookie(cookie).build().unwrap());
+    let now = Instant::now();
+    let (mut client, mut server) = if auto_server {
+        (
+            Dtls::new_12(config.clone(), cert().unwrap(), now),
+            Dtls::new_auto(config, cert().unwrap(), now),
+        )
+    } else {
+        (
+            Dtls::new_auto(config.clone(), cert().unwrap(), now),
+            Dtls::new_12(config, cert().unwrap(), now),
+        )
+    };
+    client.set_active(true);
+    server.handle_timeout(now).unwrap();
+    drain_outputs(&mut server);
+    client.handle_timeout(now).unwrap();
+    let mut flight = collect_packets(&mut client);
+    for _ in 0..3 {
+        let mut next = Vec::new();
+        for p in flight {
+            server.handle_packet(&p).unwrap();
+            for reply in collect_packets(&mut server) {
+                if reply[13] == 2 {
+                    return (client, reply);
+                }
+                client.handle_packet(&reply).unwrap();
+                next.extend(collect_packets(&mut client));
+            }
+        }
+        flight = next;
+    }
+    panic!("missing ServerHello")
+}
+
+#[test]
+fn auto_server_marks_12_and_legacy_client_accepts_marker() {
+    for cookie in [true, false] {
+        let (mut client, hello) = initial_server_hello(true, cookie);
+        // 13-byte record, 12-byte handshake, two version bytes, 32 random bytes.
+        assert_eq!(&hello[51..59], b"DOWNGRD\x01");
+        client.handle_packet(&hello).unwrap();
+        drain_outputs(&mut client);
+    }
+}
+
+#[test]
+fn auto_client_rejects_both_markers_before_keys_even_after_cookie() {
+    for cookie in [true, false] {
+        for marker in [b"DOWNGRD\x00", b"DOWNGRD\x01"] {
+            let (mut client, mut hello) = initial_server_hello(false, cookie);
+            assert_ne!(&hello[51..59], marker);
+            hello[51..59].copy_from_slice(marker);
+            assert!(matches!(
+                client.handle_packet(&hello),
+                Err(dimpl::Error::SecurityError(
+                    dimpl::SecurityError::DowngradeDetected
+                ))
+            ));
+            let out = drain_outputs(&mut client);
+            assert!(!out.connected && out.keying_material.is_none());
+            assert_eq!(out.packets.len(), 1);
+            assert_eq!(out.packets[0][0], 21);
+            assert_eq!(&out.packets[0][13..], &[2, 47]);
+            assert!(client.is_closed());
+        }
+    }
+}

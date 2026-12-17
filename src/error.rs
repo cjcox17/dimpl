@@ -427,6 +427,8 @@ pub enum CertificateError {
 pub enum SecurityError {
     /// `HelloVerifyRequest` used an unsupported protocol version.
     UnsupportedHelloVerifyRequestVersion(ProtocolVersion),
+    /// A DTLS 1.3 offer received a marked lower-version ServerHello.
+    DowngradeDetected,
     /// A server selected an unsupported protocol version.
     UnsupportedServerVersion(ProtocolVersion),
     /// A client offered an unsupported protocol version.
@@ -1121,6 +1123,7 @@ impl fmt::Display for SecurityError {
                     "unsupported DTLS version in HelloVerifyRequest: {version:?}"
                 )
             }
+            Self::DowngradeDetected => write!(f, "DTLS version downgrade detected"),
             Self::UnsupportedServerVersion(version) => {
                 write!(f, "unsupported DTLS version from server: {version:?}")
             }

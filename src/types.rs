@@ -37,6 +37,16 @@ pub struct Random {
 }
 
 impl Random {
+    // RFC 9147 §5.3 and RFC 8446 §4.1.3. Set this before signing the
+    // DTLS 1.2 ServerKeyExchange so both signatures and Finished bind it.
+    pub fn mark_dtls12_downgrade(&mut self) {
+        self.bytes[24..].copy_from_slice(b"DOWNGRD\x01");
+    }
+
+    pub fn has_downgrade_marker(&self) -> bool {
+        matches!(&self.bytes[24..], b"DOWNGRD\x01" | b"DOWNGRD\x00")
+    }
+
     /// All-random (DTLS 1.3 / hybrid style).
     pub fn new(rng: &mut SeededRng) -> Result<Self, CryptoError> {
         Ok(Self {

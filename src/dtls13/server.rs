@@ -106,6 +106,7 @@ pub struct Server {
 
     /// Active key exchange state (ECDHE).
     active_key_exchange: Option<Box<dyn ActiveKeyExchange>>,
+    pub selected_group: Option<NamedGroup>,
 
     /// Saved shared secret for deriving application secrets later.
     shared_secret: Option<Buf>,
@@ -195,6 +196,7 @@ impl Server {
             local_events: VecDeque::new(),
             queued_data: Vec::new(),
             active_key_exchange: None,
+            selected_group: None,
             shared_secret: None,
             handshake_secret: None,
             client_hs_traffic_secret: None,
@@ -627,6 +629,7 @@ impl State {
 
         // Store selected group and public key range for ServerHello
         // already completed
+        server.selected_group = Some(selected_group);
         server.active_key_exchange = None;
 
         // Save selected cipher suite and key data for SendServerHello

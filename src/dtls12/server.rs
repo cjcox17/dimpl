@@ -54,6 +54,7 @@ pub struct Server {
 
     /// Random unique data (with gmt timestamp). Used for signature checks.
     random: Option<Random>,
+    pub negotiated_from_auto: bool,
 
     /// SessionId we provide to the client (unused/resumption not implemented).
     session_id: Option<SessionId>,
@@ -166,6 +167,7 @@ impl Server {
             state: State::AwaitClientHello,
             engine,
             random: None,
+            negotiated_from_auto: false,
             session_id: None,
             cookie_secret,
             extension_data,
@@ -238,7 +240,11 @@ impl Server {
     pub fn handle_timeout(&mut self, now: Instant) -> Result<(), Error> {
         self.last_now = now;
         if self.random.is_none() {
-            self.random = Some(Random::new_with_time(now, &mut self.engine.rng)?);
+            let mut random = Random::new_with_time(now, &mut self.engine.rng)?;
+            if self.negotiated_from_auto {
+                random.mark_dtls12_downgrade();
+            }
+            self.random = Some(random);
         }
         self.engine.handle_timeout(now)?;
         match self.make_progress() {
