@@ -941,3 +941,78 @@ fn dtls13_handshake_timeout_aborts() {
         elapsed
     );
 }
+
+// #212: leave a partial Certificate queued. Its ACK lets the server repack
+// earlier messages and the missing suffix into the same retry datagram.
+#[test]
+fn lost_certificate_tail_classical() {
+    check_lost_certificate_tail(dimpl::NamedGroup::X25519, 500);
+}
+
+#[test]
+fn lost_certificate_tail_hybrid() {
+    check_lost_certificate_tail(dimpl::NamedGroup::X25519MLKEM768, 800);
+}
+
+fn check_lost_certificate_tail(group: dimpl::NamedGroup, mtu: usize) {
+    use dimpl::certificate::generate_self_signed_certificate;
+
+    let start = Instant::now();
+    let mut now = start;
+    let mut peers = [true, false].map(|active| {
+        let config = Config::builder()
+            .mtu(mtu)
+            .dangerously_set_rng_seed(if active { 1 } else { 2 })
+            .dtls12_cipher_suites(&[])
+            .kx_groups(&[group])
+            .build()
+            .expect("DTLS 1.3 config");
+        let cert = generate_self_signed_certificate().expect("certificate");
+        let mut peer = Dtls::new_13(Arc::new(config), cert, now);
+        peer.set_active(active);
+        peer.handle_timeout(now).expect("initialize");
+        peer
+    });
+    let mut outputs = peers.each_mut().map(drain_outputs);
+    let mut connected = [false; 2];
+    let mut server_flights = 0;
+    for _ in 0..200 {
+        for i in 0..2 {
+            if outputs[i].timeout.expect("deadline") <= now {
+                peers[i].handle_timeout(now).expect("timer");
+                outputs[i] = drain_outputs(&mut peers[i]);
+            }
+            connected[i] |= outputs[i].connected;
+            let mut packets = std::mem::take(&mut outputs[i].packets);
+            if i == 1 && !packets.is_empty() {
+                server_flights += 1;
+                // The first flight is HelloRetryRequest.
+                if server_flights == 2 {
+                    assert!(packets.len() >= 2);
+                    packets.pop();
+                }
+            }
+            let j = 1 - i;
+            for packet in packets {
+                peers[j].handle_packet(&packet).expect("receive");
+                let out = drain_outputs(&mut peers[j]);
+                connected[j] |= out.connected;
+                outputs[j].packets.extend(out.packets);
+                outputs[j].timeout = out.timeout;
+            }
+        }
+        if connected == [true, true] {
+            assert!(server_flights > 2);
+            assert!(now - start < Duration::from_secs(3));
+            return;
+        }
+        if outputs.iter().all(|out| out.packets.is_empty()) {
+            now = outputs
+                .iter()
+                .filter_map(|out| out.timeout)
+                .min()
+                .expect("next wake");
+        }
+    }
+    panic!("handshake stalled after losing the last datagram");
+}

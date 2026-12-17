@@ -2471,6 +2471,18 @@ impl RecordHandler for Engine {
         }
 
         match record.record().content_type {
+            ContentType::Handshake if epoch == 2 && !self.release_app_data => {
+                // A selective retry can pack already processed messages ahead of
+                // a missing fragment. Filter before choosing the datagram's
+                // queue key so a stale prefix cannot hide the rest (#212).
+                // After completion, duplicate Finished still triggers a response.
+                record.retain_handshakes(|h| h.header.message_seq >= self.peer_handshake_seq_no);
+                if record.handshakes().is_empty() {
+                    self.push_buffer(record.into_buffer());
+                    return Ok(None);
+                }
+                Ok(Some(record))
+            }
             ContentType::Handshake if self.release_app_data && self.is_client && epoch >= 3 => {
                 let count = record.handshakes().len();
                 record.retain_handshakes(|handshake| {
